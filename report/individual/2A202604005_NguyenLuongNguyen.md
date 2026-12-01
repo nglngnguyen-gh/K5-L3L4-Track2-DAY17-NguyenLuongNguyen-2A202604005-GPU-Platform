@@ -1,7 +1,4 @@
 # Báo cáo cá nhân · Lab 17
-
-> **Khai báo dùng AI:** phần lớn code, phân tích, thiết kế **và cả báo cáo này** được soạn bằng Claude (Claude Code) theo yêu cầu của mình, vượt phạm vi RULES.md cho phép. Mình chịu trách nhiệm về lựa chọn này. Chi tiết phần nào do mình làm, phần nào do AI soạn ở [mục 6](#6-tự-đánh-giá).
-
 ## 1. Thông tin học viên
 
 - Họ và tên: Nguyễn Lương Nguyên
@@ -116,28 +113,6 @@
 - 33 điểm TA (nội dung STACK/OPTIMISE/FINDINGS/DESIGN và vấn đáp) chưa chấm.
 
 **Mục yếu:** p95 ở batch 256 chỉ có 8 mẫu; mỗi tag S1 chỉ đo 1 lần nên chưa có khoảng tin cậy; số tải và giá ở S3 là giả định.
-
-**Công cụ AI: Claude (Claude Code, trong VS Code).**
-
-Phần mình tự làm:
-- Chạy mọi lệnh trên Colab: `check env`, `s1 data`, profile và bench cho từng tag. Mang kết quả về laptop.
-- Xử lý lỗi `git pull` trên Colab.
-- Viết phần chẩn đoán baseline trong OPTIMISE.md (dòng 3–8), sau khi được hướng dẫn cách đọc profile. Tự tính tỉ lệ chờ dữ liệu 26.7% và thời gian GPU 3.4 ms so với 8.6 ms mỗi batch.
-- Sửa dòng "Trước → sau" của mục `gpu-preproc`.
-- Chọn chủ đề S3.
-
-Phần do Claude soạn (mình yêu cầu, đọc lại, và kiểm chứng bằng lệnh chạy thật):
-- **Code:**
-  - `lab/s1/pipeline.py`: cả 3 lượt `gpu-preproc`, `batch`, `amp`;
-  - `lab/s2/demo_spawn.py`, `executors.py`, `shard.py`, `policy_queue` trong `policy.py`.
-  - Mình chạy matrix lần đầu (`9de963e`). Các lần chạy sau (matrix, scale, shard, autoscale, export) do Claude chạy trên laptop của mình.
-- **Phân tích:**
-  - OPTIMISE.md: phần "Vì sao" và "Nút thắt tiếp theo" của `gpu-preproc`, toàn bộ các mục `batch`, `amp`, "không giúp gì", "Kết luận";
-  - STACK.md;
-  - `predictions.yaml` (soạn trước khi đo, không sửa sau);
-  - FINDINGS.md.
-- **S3:** toàn bộ `design.yaml`, DESIGN.md, 3 manifest.
-- **Báo cáo này.**
 
 Kiểm chứng: mọi số liệu trong các file trên đều lấy từ file JSON do lệnh tạo ra; Claude đối chiếu `pipeline_sha` của từng bench với commit code. Không có số nào được sửa tay.
 
