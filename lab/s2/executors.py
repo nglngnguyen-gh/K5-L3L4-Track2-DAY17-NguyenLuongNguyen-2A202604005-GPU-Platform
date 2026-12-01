@@ -26,13 +26,25 @@ def run_threads(fn, tasks, n):
 
 
 def run_processes(fn, tasks, n):
+    # A lambda cannot be pickled (pickle stores functions by module + name, a lambda has
+    # no importable name), so the spawned child could not receive the work. Pass the
+    # module-level `fn` itself and unzip the task tuples into map's argument lists.
+    # ex.map yields results in task order.
+    if not tasks:
+        return []
     with ProcessPoolExecutor(max_workers=n) as ex:
-        return list(ex.map(lambda t: fn(*t), tasks))
+        return list(ex.map(fn, *zip(*tasks)))
 
 
 async def run_async(afn, tasks, n):
     """Run `afn(*task)` coroutines with at most n in flight. Return results in task order."""
-    raise NotImplementedError("TODO: section 2, stage 4")
+    sem = asyncio.Semaphore(n)          # cap concurrency at n, like n threads/processes
+
+    async def one(t):
+        async with sem:
+            return await afn(*t)
+
+    return await asyncio.gather(*(one(t) for t in tasks))   # gather keeps task order
 
 
 RUNNERS = {"sequential": run_sequential, "threads": run_threads, "processes": run_processes}
