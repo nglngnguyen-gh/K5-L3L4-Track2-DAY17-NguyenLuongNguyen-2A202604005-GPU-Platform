@@ -58,7 +58,37 @@ def policy_queue(obs: Obs, mem: dict) -> int:
       * a burst that lasts less than one cold start
       * scaling down too eagerly, then paying the cold start again
     """
-    raise NotImplementedError("TODO: section 2, stage 6")
+    dt = DECIDE_EVERY
+    # 1. Arrival rate. `running` = tasks served this second; the change in the queue over the
+    #    last interval adds what arrived but was not served. Smooth it, but react to rises fast.
+    prev_waiting = mem.get("waiting", obs.waiting)
+    lam_now = max(0.0, obs.running + (obs.waiting - prev_waiting) / dt)
+    mem["waiting"] = obs.waiting
+    lam_avg = 0.5 * mem.get("lam", lam_now) + 0.5 * lam_now
+    mem["lam"] = lam_avg
+    lam = max(lam_now, lam_avg)
+
+    # 2. Workers to keep up with arrivals, with 30 % headroom for Poisson noise.
+    keep_up = lam * 1.3 / obs.capacity
+
+    # 3. Workers to drain the backlog. New workers only help after a cold start, so spread
+    #    the backlog over half a cold start (at least one decision interval).
+    horizon = max(dt, 0.5 * obs.cold_s)
+    drain = obs.waiting / (obs.capacity * horizon)
+
+    desired = math.ceil(keep_up + drain)
+
+    # 4. Target counts ready + starting together (desired is a total), so workers still in
+    #    cold start are not ordered twice. Scale down only to the highest recommendation of the
+    #    last max(10 s, cold start): dropping a worker we need again soon would cost a full
+    #    cold start, so waiting about one cold start before releasing it is cheaper.
+    window = max(10.0, obs.cold_s)
+    hist = [(t, d) for t, d in mem.get("recs", []) if obs.t - t < window] + [(obs.t, desired)]
+    mem["recs"] = hist
+    current = obs.ready + obs.starting
+    if desired < current:
+        desired = min(current, max(d for _, d in hist))
+    return desired
 
 
 POLICIES = {"cpu": policy_cpu, "queue": policy_queue}
