@@ -11,7 +11,7 @@
 - Nút thắt (trước khi sửa): chờ dữ liệu 6.6 ms/step, và khoảng 60% thời gian inference GPU không tính
 - Đổi gì: CPU giờ chỉ chuyền ảnh gốc 32×32 sang. GPU tự phóng to và chuẩn hóa cả 16 ảnh cùng lúc.
 - Trước → sau: train 726 → 861 img/s, infer 1865 → 4233 img/s, p95 3.82 → 4.54 ms, agreement 1.000 → 0.994, hệ số tăng tốc (×1.19 cho train, ×2.27 cho infer), chờ dữ liệu 6.6 → 0.3 ms, và loss 1.871 → 1.810.
-- Vì sao *(phần này do Claude soạn, đã khai trong báo cáo cá nhân)*:
+- Vì sao:
   - CPU giờ chỉ cắt mảng uint8 có sẵn thành batch, không còn chạy PIL resize/ToTensor/Normalize cho từng ảnh trong tiến trình chính, nên chờ dữ liệu giảm 6.6 → 0.3 ms/step.
   - Resize + normalize chạy trên GPU một lần cho cả batch 16 ảnh (~197k điểm ảnh tính song song), thay vì 4 lời gọi Python × 16 ảnh trên 1 lõi CPU; phần việc thêm cho GPU chỉ làm move+compute tăng 18.1 → 20.4 ms/step.
   - Dữ liệu qua PCIe nhỏ hơn 16×: mỗi ảnh 3 KB (uint8 32×32×3) thay vì 49 KB (float32 64×64×3).
