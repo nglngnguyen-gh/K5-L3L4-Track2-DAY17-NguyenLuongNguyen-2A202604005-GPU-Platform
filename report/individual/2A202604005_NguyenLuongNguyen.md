@@ -130,7 +130,7 @@ Phần do Claude soạn (mình yêu cầu, đọc lại, và kiểm chứng bằ
 - **Code:**
   - `lab/s1/pipeline.py`: cả 3 lượt `gpu-preproc`, `batch`, `amp`;
   - `lab/s2/demo_spawn.py`, `executors.py`, `shard.py`, `policy_queue` trong `policy.py`.
-  - Claude chạy matrix, scale, shard, autoscale, export trên laptop của mình.
+  - Mình chạy matrix lần đầu (`9de963e`). Các lần chạy sau (matrix, scale, shard, autoscale, export) do Claude chạy trên laptop của mình.
 - **Phân tích:**
   - OPTIMISE.md: phần "Vì sao" và "Nút thắt tiếp theo" của `gpu-preproc`, toàn bộ các mục `batch`, `amp`, "không giúp gì", "Kết luận";
   - STACK.md;
