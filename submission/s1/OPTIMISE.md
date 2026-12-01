@@ -33,8 +33,26 @@
   - Đánh đổi: latency mỗi batch tăng 4.54 → 24.6 ms vì phải xử lý 256 ảnh một lần. Throughput tăng, độ trễ tăng; với SLO 200 ms thì vẫn trong ngưỡng. Lưu ý p95 ở lượt này kém tin cậy: 2000 ảnh / 256 chỉ được 8 batch, ít hơn 20 mẫu nên bench lấy max làm p95.
 - Nút thắt tiếp theo: profile batch cho thấy chờ dữ liệu chỉ 1.0 ms còn tính 31.4 ms/step, nên GPU tính toán giờ là phần chính. Model vẫn chạy fp32, trong khi T4 có tensor core fp16 → thử AMP fp16 (autocast + GradScaler).
 
-## <tag không giúp gì>
-...
+## amp
+- Nút thắt (trước khi sửa): sau batch, tính toán chiếm chính (profile batch: chờ dữ liệu 1.0 ms, tính 31.4 ms/step) trong khi model vẫn chạy fp32, chưa dùng tensor core fp16 của T4.
+- Đổi gì: train chạy forward/backward trong `torch.autocast(fp16)` + `GradScaler`; infer chạy `infer_step` trong autocast fp16. Weights/optimizer vẫn fp32, tiền xử lý vẫn fp32. Batch, workers giữ nguyên.
+- Trước → sau (bench_batch.json → bench_amp.json):
+  - train 1894 → 3211 img/s (×1.70; ×4.42 so với baseline) · epoch 5.3 → 3.1 s · loss_tail 1.640 → 1.682
+  - infer 9691 → 23548 img/s (×2.43; ×12.6 so với baseline) · p50 24.0 → 8.6 ms/batch · p95 24.6 → 9.2 ms/batch · agreement 0.9985 → 0.9975
+  - profile: chờ 1.0 → 1.4 ms, tính 31.4 → 32.8 ms/step (gần như không đổi)
+- Vì sao:
+  - T4 (sm_75) có tensor core cho fp16; conv/matmul trong autocast chạy fp16 nên phần tính (đã là nút thắt) nhanh hơn ~1.7–2.4×, vượt xa độ nhiễu ~16%.
+  - Lần đầu tiên latency cũng giảm (24.6 → 9.2 ms/batch): mỗi batch thực sự tính nhanh hơn, không phải gom thêm ảnh như lượt batch.
+  - Profile không đổi là đúng: vòng lặp profile của bench luôn chạy bước fp32 baseline (bench.py ghi chú "uses the baseline step (fp32)"), nên nó không thấy tác dụng AMP; phải dùng số của bench.
+  - Loss tăng nhẹ 1.640 → 1.682 (+2.6%): sai số làm tròn fp16 và/hoặc nhiễu giữa các lần chạy; vẫn tốt hơn baseline 1.871 và trong ngưỡng loss guard (≤ 1.15 × baseline = 2.15). Agreement 0.9975 ≥ 0.98.
+
+## gpu-preproc với train (thay đổi không giúp gì)
+- Thay đổi: gpu-preproc (xem mục trên), xét riêng phần **train**.
+- Số đo: train 726 → 861 img/s (×1.19), trong khi cùng code baseline chạy hai lần trên Colab đã cho 726 và 842 img/s (chênh ~16%). Mức tăng ×1.19 nằm trong độ nhiễu, nên **không chứng minh được** thay đổi này giúp train.
+- Vì sao không giúp: ở train, chờ dữ liệu chỉ chiếm 26.7% step (6.6 / 24.7 ms); gỡ hết phần này thì trần tối đa chỉ ~×1.36, và phần tính còn tăng 18.1 → 20.4 ms vì resize chuyển sang GPU. Nút thắt thật của train lúc đó là overhead phát kernel do batch 16 — đúng như lượt batch sau đó cho thấy (×2.20). Ngược lại với infer, nơi ~60% thời gian là chờ, nên cùng thay đổi cho ×2.27.
+- Bài học: sửa đúng nút thắt của phần này không đảm bảo giúp phần khác; phải đo riêng train và infer, và so với độ nhiễu trước khi kết luận.
 
 ## Kết luận
-- Tag chọn export và lý do
+- Export tag **amp**: nhanh nhất cả train (3211 img/s, ×4.42) và infer (23548 img/s, ×12.6), latency thấp hơn batch (p95 9.2 ms/batch 256), agreement 0.9975, loss 1.682 tốt hơn baseline.
+- Thứ tự sửa theo nút thắt: data (gpu-preproc) → overhead launch (batch) → compute (amp). Mỗi bước nút thắt dịch chuyển sang chỗ khác.
+- Số chuyển sang S2/S3 (results/s1.json): X_gpu = 23548 img/s ở batch 256, p95 9.2 ms/batch, T_cold = 0.20 s (load weights + prepare + batch đầu, không dùng torch.compile).
