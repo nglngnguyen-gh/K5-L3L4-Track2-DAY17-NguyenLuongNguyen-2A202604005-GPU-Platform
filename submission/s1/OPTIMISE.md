@@ -8,10 +8,13 @@
 - Nguyên nhân: CPU resize + chuẩn hóa bằng PIL do tiến trình Python chính, chạy trên CPU làm khi NUM_WORKERS = 0. Tăng NUM_WORKERS cũng không đủ vì chỉ có tối đa 2 lõi để chia việc
 
 ## gpu-preproc
-- Nút thắt (trước khi sửa): ...
-- Đổi gì: ...
-- Trước → sau: train ... → ... img/s · infer ... → ... img/s · p95 ... · agreement ...
-- Vì sao: ...
+- Nút thắt (trước khi sửa): chờ dữ liệu 6.6 ms/step, và khoảng 60% thời gian inference GPU không tính
+- Đổi gì: CPU giờ chỉ chuyền ảnh gốc 32×32 sang. GPU tự phóng to và chuẩn hóa cả 16 ảnh cùng lúc.
+- Trước → sau: train 726 → 861 img/s, infer 1865 → 4233 img/s, p95 3.82 → 4.54 ms, agreement 1.000 → 0.994, hệ số tăng tốc (×1.19 cho train, ×2.27 cho infer), chờ dữ liệu 6.6 → 0.3 ms, và loss 1.871 → 1.810.
+- Vì sao: 
+ + Vì sao chờ dữ liệu giảm: CPU giờ chỉ làm  cho mỗi ảnh, không còn ___ nữa, nên chờ dữ liệu giảm từ ___ ms xuống ___ ms.
+ + Gọi theo cả batch thay vì gọi từng ảnh
+ + Dữ liệu gửi qua PCIe nhỏ hơn 16 lần
 
 ## <tag không giúp gì>
 ...
