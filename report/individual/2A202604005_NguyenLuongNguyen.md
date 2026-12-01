@@ -4,13 +4,13 @@
 
 ## 1. Thông tin học viên
 
-- Họ và tên:
-- MSSV:
-- Lớp:
-- Email:
-- Link repo bài nộp:
-- Ngày học Day17 theo lịch lớp:
-- Môi trường S1 và laptop S2:
+- Họ và tên: Nguyễn Lương Nguyên
+- MSSV: 2A202604005
+- Lớp: L3B
+- Email: nglngnguyen@gmail.com
+- Link repo bài nộp: https://github.com/nglngnguyen-gh/K5-L3L4-Track2-DAY17-NguyenLuongNguyen-2A202604005-GPU-Platform
+- Ngày học Day17 theo lịch lớp: 1/12/2026
+- Môi trường S1 và laptop S2: 
 - Nguồn S1: số đo GPU của mình hoặc fixture dự phòng; ghi rõ lựa chọn và lý do.
 
 ## 2. Tóm tắt cách làm
