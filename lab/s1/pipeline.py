@@ -19,8 +19,6 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 import torchvision
-import torchvision.transforms as T
-from PIL import Image
 
 from lab.common import DATA
 
@@ -32,21 +30,46 @@ MEAN, STD = (0.491, 0.482, 0.447), (0.247, 0.243, 0.262)
 
 
 class ParcelImages(torch.utils.data.Dataset):
+    # gpu-preproc: return the raw 32x32 uint8 image (H, W, C). No per-image PIL resize/normalize
+    # on the CPU; that work now runs batched on the GPU inside ParcelResNet18.forward.
     def __init__(self, split: str):
         d = np.load(DATA / "cifar10k.npz")
-        self.x, self.y = d[f"x_{split}"], d[f"y_{split}"]
-        self.tf = T.Compose([T.ToTensor(), T.Normalize(MEAN, STD)])
+        self.x = torch.from_numpy(d[f"x_{split}"])
+        self.y = torch.from_numpy(d[f"y_{split}"]).long()
 
     def __len__(self):
         return len(self.y)
 
     def __getitem__(self, i):
-        img = Image.fromarray(self.x[i]).resize((IMAGE_SIZE, IMAGE_SIZE), Image.BILINEAR)
-        return self.tf(img), int(self.y[i])
+        return self.x[i], self.y[i]
+
+
+class ParcelResNet18(torchvision.models.ResNet):
+    """ResNet-18 whose forward accepts the raw uint8 batch (B, H, W, C) and preprocesses it on device.
+
+    Same parameters and state_dict keys as torchvision.models.resnet18 (mean/std are
+    non-persistent buffers), so the frozen fp32 reference can load our weights unchanged.
+    """
+
+    def __init__(self, num_classes: int = 10):
+        super().__init__(torchvision.models.resnet.BasicBlock, [2, 2, 2, 2], num_classes=num_classes)
+        self.register_buffer("mean", torch.tensor(MEAN).view(1, 3, 1, 1), persistent=False)
+        self.register_buffer("std", torch.tensor(STD).view(1, 3, 1, 1), persistent=False)
+
+    def preprocess(self, x: torch.Tensor) -> torch.Tensor:
+        if x.dtype != torch.uint8:            # already a normalized float NCHW batch
+            return x
+        x = x.permute(0, 3, 1, 2).float()     # (B, H, W, C) uint8 -> (B, C, H, W) float 0..255
+        x = F.interpolate(x, size=(IMAGE_SIZE, IMAGE_SIZE), mode="bilinear", align_corners=False)
+        x = x.round().clamp_(0, 255).div_(255)  # PIL rounds the resized image back to uint8
+        return (x - self.mean) / self.std
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return super().forward(self.preprocess(x))
 
 
 def build_model() -> torch.nn.Module:
-    return torchvision.models.resnet18(num_classes=10)
+    return ParcelResNet18(num_classes=10)
 
 
 def make_optimizer(model):
