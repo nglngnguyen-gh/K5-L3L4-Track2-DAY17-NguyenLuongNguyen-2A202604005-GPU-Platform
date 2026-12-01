@@ -1,0 +1,35 @@
+# Scale the classifier on the work that is waiting, not on CPU (S2: CPU policy p95 wait 196 s, queue policy 0 s).
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: parcel-classifier
+  namespace: logix-sort
+spec:
+  scaleTargetRef:
+    name: parcel-classifier
+  minReplicaCount: 1              # night: 1 T4 (24 GPU-h/day)
+  maxReplicaCount: 4              # 2 for N+1 at peak, 2 spare for a 3x surprise spike
+  pollingInterval: 5              # same decision interval as the S2 policy
+  cooldownPeriod: 120             # > 60 s cold start: do not release a GPU we will need again soon
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 120
+          policies: [{type: Pods, value: 1, periodSeconds: 60}]
+        scaleUp:
+          stabilizationWindowSeconds: 0
+          policies: [{type: Pods, value: 2, periodSeconds: 15}]
+  triggers:
+    - type: redis-streams
+      metadata:
+        address: redis.logix-sort.svc:6379
+        stream: classify
+        consumerGroup: classifier
+        pendingEntriesCount: "1700"   # ~ X * rho = 4233 * 0.4 images waiting per replica
+    - type: cron                       # pre-scale before the evening sort wave: lambda * T_cold is too big to react
+      metadata:
+        timezone: Asia/Ho_Chi_Minh
+        start: 30 16 * * *
+        end: 0 22 * * *
+        desiredReplicas: "2"

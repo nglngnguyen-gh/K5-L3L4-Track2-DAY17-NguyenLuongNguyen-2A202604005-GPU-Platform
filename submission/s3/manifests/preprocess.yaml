@@ -1,0 +1,48 @@
+# Tier "preprocess": JPEG decode + crop on CPU (C code releases the GIL -> threads, S2 W2 threads 2.14x on 4 cores).
+# Resize/normalize happen on the GPU in the classifier (S1 gpu-preproc), so only uint8 crops travel on.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: parcel-preprocess
+  namespace: logix-sort
+  labels: {app: parcel-preprocess, tier: preprocess}
+spec:
+  replicas: 4
+  selector:
+    matchLabels: {app: parcel-preprocess}
+  template:
+    metadata:
+      labels: {app: parcel-preprocess, tier: preprocess}
+    spec:
+      containers:
+        - name: preprocess
+          image: registry.logix.vn/sort/parcel-preprocess:1.4.0
+          env:
+            - {name: DECODE_THREADS, value: "4"}
+            - {name: SHARD_KEY, value: "parcel_id"}    # S2: stable hash of the full id, not the depot
+          resources:
+            requests: {cpu: "4", memory: 2Gi}
+            limits: {cpu: "4", memory: 2Gi}
+          readinessProbe:
+            exec: {command: ["python", "-m", "preprocess.health"]}   # passes once connected to the input and output streams
+            periodSeconds: 5
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: parcel-preprocess
+  namespace: logix-sort
+spec:
+  scaleTargetRef:
+    name: parcel-preprocess
+  minReplicaCount: 1
+  maxReplicaCount: 8
+  pollingInterval: 5
+  cooldownPeriod: 60
+  triggers:
+    - type: redis-streams
+      metadata:
+        address: redis.logix-sort.svc:6379
+        stream: decode
+        consumerGroup: preprocess
+        pendingEntriesCount: "600"    # ~ X * rho = 856 * 0.7

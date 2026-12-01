@@ -1,0 +1,70 @@
+# Section 3 · machine-readable half of the design. DESIGN.md explains WHY.
+app:
+  name: "LogiX-VN parcel classifier for 100 sorting stations"
+  one_line: "Cameras on sorting conveyors send each parcel image to a ResNet-18 classifier; the predicted class drives the diverter that pushes the parcel to the right chute."
+load:
+  peak_rps: 2000      # 100 stations x 10 parcels/s at peak x 2 cameras per parcel
+  peak_to_avg: 3
+  slo_p95_ms: 300
+  assumption_why: "Today 1 station (1 conveyor, ~10 parcels/s at the evening sort wave, 2 cameras). 100x = 100 stations. Peak is the evening wave before line-haul trucks leave and sale days (11.11); average over the day is ~1/3 of peak. SLO 300 ms: camera-to-diverter distance ~1.5 m at 2 m/s belt speed gives 750 ms, 300 ms leaves margin for network and the diverter."
+tiers:
+  - name: ingest
+    kind: Deployment
+    bound: io
+    load_share: 1.0
+    per_replica_rps: 500      # async HTTP: waits on network, not CPU (S2: W3 async 7.36x with 8 in flight)
+    target_util: 0.7
+    replicas_peak: 6          # ceil(2000 * 1.0 / (500 * 0.7)) = ceil(5.71)
+    replicas_min: 2
+    latency_s: 0.02
+    in_flight: 40             # L = 2000 * 0.02
+    cold_start_s: 5
+    scale_signal: concurrency
+    gpu: {type: none, per_replica: 0, sharing: none}
+  - name: preprocess
+    kind: Deployment
+    bound: cpu
+    load_share: 1.0
+    per_replica_rps: 856      # 400 JPEG decodes/s on one core x 2.14 (S2: W2 threads on 4 cores, C code releases the GIL)
+    target_util: 0.7
+    replicas_peak: 4          # ceil(2000 / (856 * 0.7)) = ceil(3.34)
+    replicas_min: 1
+    latency_s: 0.01
+    in_flight: 20             # L = 2000 * 0.01
+    cold_start_s: 5
+    scale_signal: queue_depth
+    gpu: {type: none, per_replica: 0, sharing: none}
+  - name: classifier
+    kind: Deployment
+    bound: gpu
+    load_share: 1.0
+    per_replica_rps: 4233     # S1 bench_gpu-preproc: measured at batch 16 (small batch = low latency), fp32 lower bound
+    target_util: 0.4          # N+1: with 2 replicas, if one dies the other carries peak at 2000/4233 = 47 %
+    replicas_peak: 2          # ceil(2000 / (4233 * 0.4)) = ceil(1.18)
+    replicas_min: 1
+    latency_s: 0.01           # <= 5 ms batching window + 4.54 ms p95 compute for batch 16 (S1)
+    in_flight: 20             # L = 2000 * 0.01
+    cold_start_s: 60          # node already up: image pull + CUDA init + T_cold 0.2 s (S1, model load + first batch)
+    scale_signal: queue_depth
+    gpu: {type: nvidia-tesla-t4, per_replica: 1, sharing: dedicated}
+evidence:
+  from_s1: {X_gpu_img_s: 23547.517312256266, T_cold_s: 0.2003990379998868}
+  from_s2: {queue_policy_p95_wait_s: 0, cpu_policy_p95_wait_s: 196}
+cost:
+  gpu_hour_usd: 0.526             # AWS g4dn.xlarge (1x T4) on-demand, us-east-1
+  gpu_hours_per_day_min: 24       # 1 classifier replica all day (night / idle)
+  gpu_hours_per_day_peak: 48      # 2 replicas all day (sale days)
+  usd_per_1k_requests: 0.00086    # (48 GPU-h x 0.526 + 144 CPU-pod-h x 0.17) / 57.6 M images per day, see DESIGN.md §8
+failure_modes:
+  - what: "Night shift / dirty lens: images too dark or blurred, model confidently wrong or uncertain"
+    detect: "Per-station mean top-1 softmax confidence and share of predictions below 0.6, compared with the same station's last 7 days; alert when the share of low-confidence images > 2x baseline for 5 min"
+    respond: "Low-confidence parcels go to the manual-sort chute instead of guessing; alert the station to clean/relight the camera; station dashboard shows which camera"
+  - what: "Preprocessing drift after a deploy: resize/normalize in the new image differs from training (S1 showed resize on GPU must match PIL to keep agreement >= 98 %)"
+    detect: "Shadow check: 1 % of images also run through the frozen fp32 reference path; alert if agreement < 98 % over 10 min (same check as S1 bench)"
+    respond: "Canary new versions on 5 % of stations; automatic rollback of the Deployment when agreement or manual-sort override rate breaks the threshold"
+  - what: "Evening wave or 11.11 spike arrives faster than a GPU pod can cold start (60 s): lambda x T_cold = 2000 x 60 = 120 000 images would pile up"
+    detect: "Queue depth and age of the oldest message in the classify stream (> 150 ms = half the SLO); CPU is useless here (S2: CPU policy p95 wait 196 s vs queue policy 0 s)"
+    respond: "Scale on queue depth (KEDA), keep 2 classifier replicas from 30 min before the scheduled wave, overflow beyond 1 min of backlog goes to the manual chute rather than missing the diverter"
+  - what: "GPU node replaced with a different driver or image built without sm_75: pod Running but not Ready (STACK.md: 'driver too old' / 'no kernel image is available')"
+    detect: "readinessProbe fails (model not loaded), kube event CrashLoopBackOff, classifier ready replicas < 2"
+    respond: "Pin node pool to driver >= 580 via nodeSelector; build image with TORCH_CUDA_ARCH_LIST incl. 7.5; old replica keeps serving because rollout uses maxUnavailable 0"

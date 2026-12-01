@@ -1,0 +1,70 @@
+# Tier "classifier": ResNet-18 (S1 pipeline, amp + gpu-preproc) behind a dynamic-batching HTTP server.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: parcel-classifier
+  namespace: logix-sort
+  labels: {app: parcel-classifier, tier: classifier}
+spec:
+  replicas: 2                       # N+1 at peak (design.yaml: replicas_peak = 2)
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}   # never drop below 2 ready while rolling out
+  selector:
+    matchLabels: {app: parcel-classifier}
+  template:
+    metadata:
+      labels: {app: parcel-classifier, tier: classifier}
+    spec:
+      nodeSelector:
+        cloud.google.com/gke-accelerator: nvidia-tesla-t4   # sm_75, image built with TORCH_CUDA_ARCH_LIST incl. 7.5
+        logix.vn/nvidia-driver-min: "580"                   # driver must support CUDA 13.0 runtime in the wheel
+      tolerations:
+        - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}
+      terminationGracePeriodSeconds: 30                    # drain in-flight batches before exit
+      containers:
+        - name: classifier
+          image: registry.logix.vn/sort/parcel-classifier:1.4.0-cu130-sm75
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: metrics, containerPort: 9090}
+          env:
+            - {name: MAX_BATCH, value: "16"}       # S1: batch 16 keeps p95 ~4.5 ms
+            - {name: MAX_WAIT_MS, value: "5"}      # batching window, part of W = 10 ms
+            - {name: PRECISION, value: "fp16"}     # S1 tag amp, agreement 0.9975
+            - {name: SHADOW_REFERENCE_RATE, value: "0.01"}   # 1 % through fp32 reference path (failure mode 2)
+          resources:
+            requests: {cpu: "2", memory: 6Gi, nvidia.com/gpu: 1}
+            limits: {cpu: "4", memory: 8Gi, nvidia.com/gpu: 1}
+          startupProbe:                 # allows up to 120 s for image pull + CUDA init + model load
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 5
+            failureThreshold: 24
+          readinessProbe:               # /ready returns 200 only after weights are loaded AND a warm-up batch ran on the GPU
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:                # /live checks the process and a CUDA context, not the model
+            httpGet: {path: /live, port: http}
+            periodSeconds: 10
+            failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: parcel-classifier
+  namespace: logix-sort
+spec:
+  selector: {app: parcel-classifier}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: parcel-classifier
+  namespace: logix-sort
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: parcel-classifier}
